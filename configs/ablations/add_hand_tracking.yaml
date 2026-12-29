@@ -1,0 +1,3 @@
+phase3:
+  ablations:
+    hand_tracking_rewards: true

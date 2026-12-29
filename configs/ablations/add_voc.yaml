@@ -1,0 +1,3 @@
+phase3:
+  ablations:
+    voc_curriculum: true

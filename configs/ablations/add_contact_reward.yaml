@@ -1,0 +1,3 @@
+phase3:
+  ablations:
+    contact_reward: true

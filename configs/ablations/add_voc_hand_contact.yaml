@@ -1,0 +1,5 @@
+phase3:
+  ablations:
+    voc_curriculum: true
+    hand_tracking_rewards: true
+    contact_reward: true

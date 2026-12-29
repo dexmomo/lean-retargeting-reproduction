@@ -1,0 +1,207 @@
+# Unified LeanRetarget configuration (shared across all tasks; Appendix A, B, C & Issue #33)
+seed: 42
+device: "cuda"
+
+phase1:
+  method: "lean"                  # lean | flashchord | regrind | toporetarget
+  resample_hz: 120.0
+  output_hz: 30.0
+  # Fixed-weight Eq. (5)/(6) keypoint weights (w_pos + w_hand = 1.0 for tips, 0.1 for wrist, 0 for others)
+  tip_total_weight: 1.0
+  wrist_total_weight: 0.1
+  wrist_pos_fraction: 0.5
+  wrist_rot_weight: 0.05
+  pinky_pos_fraction: 0.5         # Wuji Hand 2 pinky is human-proportioned
+  thumb_hand_fraction: 0.2        # Thumb kinematic mismatch -> lower shape weight
+  default_pos_fraction: 0.5
+  # Temporal smoothness (scaled properly relative to meter-squared fingertip Hessian ~0.005 & dt!)
+  vel_weight: 0.004
+  wrist_vel_weight: 0.002
+  acc_weight: 0.015
+  # Collision constraints
+  collision_activation_m: 0.006   # Activate linearized constraint when dist < 6 mm
+  collision_margin_m: 0.0005      # Keep >= 0.5 mm clearance
+  collision_slack_penalty: 5000.0 # Soft slack weight only for initial infeasible recovery
+  collision_tol_m: 0.0015         # Strict penetration tolerance for SQP acceptance
+  # 3-step GPU SQP solver
+  first_frame_iters_stage1: 30    # Without hand-object collision
+  first_frame_iters_stage2: 35    # With all collisions
+  seq_extra_iters: 1              # Paper: 1 SQP step per frame (plus projection if penetrating)
+  seq_projection_iters: 10        # Safety projection sub-steps only if penetration > tol
+  whole_traj_iters: 12            # Coupled whole-trajectory SQP iterations
+  trust_region_joint_rad: 0.15
+  trust_region_wrist_pos_m: 0.03
+  trust_region_wrist_rot_rad: 0.25
+  admm_iters: 160
+  admm_rho: 1.0
+
+phase2:
+  disable_collisions: true
+  # Tracking cost scales (Eq. 7) — velocity scales calibrated so ZOH finger decay does not overpower position!
+  finger_pos_scale: 0.05          # rad
+  finger_vel_scale: 2.50          # rad/s
+  arm_pos_scale: 0.05             # rad
+  arm_vel_scale: 2.50             # rad/s
+  wrist_pos_scale: 0.01           # m
+  wrist_rot_scale: 0.05           # rad
+  wrist_lin_vel_scale: 0.50       # m/s
+  wrist_ang_vel_scale: 2.50       # rad/s
+  # Smoothness term (Eq. 7): (lambda_a * h / d_u) * sum ||S^-1 Delta^2 u_t||^2
+  smoothness_lambda: 3.0e-6
+  smoothness_finger_scale: 5.0    # rad/s^2
+  smoothness_wrist_pos_scale: 2.0 # m/s^2
+  smoothness_wrist_rot_scale: 10.0 # rad/s^2
+  # Box-constrained iLQR (Tassa et al. 2014)
+  max_iters: 16
+  fd_eps: 1.0e-4
+  reg_init: 1.0e-6
+  reg_factor: 10.0
+  reg_max: 1.0e4
+  line_search_alphas: [1.0, 0.5, 0.25, 0.1, 0.05, 0.01]
+  min_rel_cost_improve: 1.0e-4
+  num_workers: 16
+
+phase3:
+  num_envs: 2048
+  mjwarp_nconmax: 384
+  mjwarp_njmax: 1024
+  # Residual action bounds S_Delta (Eq. 8)
+  residual_finger_rad: 0.25
+  residual_arm_rad: 0.15
+  residual_wrist_pos_m: 0.035
+  residual_wrist_rot_rad: 0.25
+  # Observation noise (actor only, narrow per Appendix C-E to cover sim/eval gap without blinding mm tracking)
+  obs_noise_obj_pos_m: 0.0005
+  obs_noise_obj_rot_rad: 0.005
+  obs_noise_obj_hinge_rad: 0.005
+  obs_noise_finger_rad: 0.003
+  obs_noise_wrist_pos_m: 0.0005
+  obs_noise_wrist_rot_rad: 0.005
+  # Narrow Domain Randomization (Appendix C-E, true GPU per-world MJWarp batching)
+  dr:
+    enabled: true
+    mass_scale_range: [0.9, 1.1]
+    friction_scale_range: [0.85, 1.15]
+    kp_scale_range: [0.9, 1.1]
+    kd_scale_range: [0.9, 1.1]
+    actuator_kp_scale_range: [0.95, 1.05]
+    actuator_kd_scale_range: [0.95, 1.05]
+    reset_obj_pos_noise_m: 0.002
+    reset_obj_rot_noise_rad: 0.02
+    reset_robot_joint_noise_rad: 0.01
+    reset_wrist_pos_noise_m: 0.002
+    reset_wrist_rot_noise_rad: 0.01
+    disturbance_linear_std_m_s2: 0.1
+    disturbance_angular_std_rad_s2: 0.3
+  # Eq. (9) Object-centric reward
+  reward:
+    w_pos: 10.0
+    scale_pos_m: 0.020
+    w_rot: 1.5
+    scale_rot_rad: 0.25
+    w_art: 1.0
+    scale_art_rad: 0.25
+    w_lin_vel: 0.5
+    scale_lin_vel_m_s: 0.5
+    w_ang_vel: 0.5
+    scale_ang_vel_rad_s: 2.0
+    survival_c: 1.0
+    failure_penalty: 10.0
+    smoothness_lambda: 0.001
+    smoothness_finger_scale: 15.0
+    smoothness_wrist_pos_scale: 6.0
+    smoothness_wrist_rot_scale: 30.0
+  # Episodes & SuperMimic return-based sampling (Appendix C-D)
+  episodes:
+    full_episode_prob: 0.10
+    short_horizon_s: 5.0
+    bin_duration_s: 1.0
+    uniform_ratio: 0.50
+    softmax_ratio: 0.40
+    ema_softmax_ratio: 0.10
+    softmax_temp: 25.0
+    return_ema_alpha: 0.20
+    weights_ema_alpha: 0.10
+  # Terminations (Appendix C-D & Section IV-A)
+  termination:
+    obj_pos_threshold_m: 0.05
+    obj_rot_threshold_deg: 30.0
+    obj_joint_threshold_deg: 30.0
+    fingertip_table_force_n: 25.0
+  # Ablations (Table I & Appendix C-G) — all OFF by default in LeanRetarget
+  ablations:
+    use_action_ref: true
+    hand_tracking_rewards: false
+    hand_w_wrist_pos: 0.5
+    hand_scale_wrist_pos_m: 0.05
+    hand_w_wrist_rot: 0.25
+    hand_scale_wrist_rot_rad: 0.35
+    hand_w_finger: 0.5
+    hand_scale_finger_rad: 0.25
+    contact_reward: false
+    contact_num_basis: 512
+    contact_num_cone_edges: 8
+    contact_mu: 0.1
+    contact_dist_threshold_m: 0.015
+    contact_w_support: 10.0
+    contact_w_missed: -1.0
+    contact_w_unintended: -10.0
+    contact_tolerance: 0.1
+    contact_var: 0.1
+    voc_curriculum: false
+    voc_k_lin: 400.0
+    voc_d_lin: 40.0
+    voc_k_ang: 400.0
+    voc_d_ang: 40.0
+    voc_max_force: 200.0
+    voc_max_torque: 50.0
+    voc_scales: [1.0, 0.75, 0.5, 0.25, 0.1, 0.05, 0.025, 0.01, 0.0]
+    voc_stage_iters: 500
+  # FlashSAC (Kim et al. RSS 2026 / UniLab)
+  algo:
+    gamma: 0.97
+    tau: 0.01
+    actor_ema_decay: 0.995
+    actor_hidden_dim: 256
+    critic_hidden_dim: 512
+    actor_num_blocks: 2
+    critic_num_blocks: 2
+    num_atoms: 201
+    critic_min_v: -10.0
+    critic_max_v: 10.0
+    normalize_reward: true
+    normalized_g_max: 5.0
+    temp_initial_value: 0.0005
+    temp_target_sigma: 0.07
+    init_policy_std: 0.08
+    log_std_min: -5.0
+    log_std_max: -1.6
+    actor_lr: 3.0e-4
+    critic_lr: 3.0e-4
+    temp_lr: 5.0e-3
+    learning_rate_end: 1.0e-4
+    learning_rate_warmup_steps: 200
+    learning_rate_decay_steps: 60000
+    batch_size: 2048
+    replay_capacity: 1000000
+    updates_per_step: 4
+    policy_frequency: 2
+    learning_starts: 20
+    use_amp: true
+    noise_zeta_mu: 2.0
+    noise_zeta_max: 8
+  # Training & Issue #33 Stopping Rule
+  training:
+    max_iterations: 20000
+    val_interval: 1000
+    val_num_rollouts: 100
+    save_interval: 1000
+    stop_sr_threshold: 99.0
+    stop_auc_margin: 1.0
+    stop_consecutive: 2
+    log_interval: 50
+
+eval:
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  backend: "mujoco"
+  cpu_threads: 2
